@@ -17,7 +17,7 @@ railway --version
 pwd
 grab(){ grep -oE '[a-z0-9.-]+\.up\.railway\.app' | head -1; }
 step status
-if railway status >/dev/null 2>&1; then echo "Railway project already linked."
+if railway status 2>&1 | tee /dev/stderr | grep -qiE "project:"; then echo "Railway project already linked."
 else railway init -n 2026-11-27-orange-parallaxwire < /dev/null || { echo "STOPPED at railway init"; exit 1; }; fi
 step add
 railway add -s relay < /dev/null || railway add --service relay < /dev/null || true
