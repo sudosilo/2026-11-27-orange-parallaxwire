@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Deploys the relay to Railway and saves its address to the repo.
-railway(){ proot -b "$PREFIX/etc/resolv.conf:/etc/resolv.conf" railway "$@"; }
+railway(){ timeout 180 proot -b "$PREFIX/etc/resolv.conf:/etc/resolv.conf" railway "$@"; }
 REPO=sudosilo/2026-11-27-orange-parallaxwire
 cd "$(dirname "$0")" || exit 1
 LOG="$PWD/deploy-log.txt"
@@ -11,14 +11,19 @@ sendlog(){ sed -r 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$LOG" > "$LOG.clean" 2>/dev/nul
 trap sendlog EXIT
 exec > >(tee "$LOG") 2>&1
 date; uname -a; command -v railway proot gh
+step(){ echo "== $1"; sendlog; }
+step start
 railway --version
 pwd
 grab(){ grep -oE '[a-z0-9.-]+\.up\.railway\.app' | head -1; }
+step status
 if railway status >/dev/null 2>&1; then echo "Railway project already linked."
 else railway init -n 2026-11-27-orange-parallaxwire < /dev/null || { echo "STOPPED at railway init"; exit 1; }; fi
+step add
 railway add -s relay < /dev/null || railway add --service relay < /dev/null || true
-echo "Uploading relay..."
+step up
 railway up -s relay --detach || railway up --service relay --detach || railway up --detach || { echo "STOPPED at railway up"; exit 1; }
+step domain
 D=$(railway domain -s relay 2>&1 | grab)
 [ -z "$D" ] && D=$(railway domain --service relay 2>&1 | grab)
 [ -z "$D" ] && D=$(railway domain 2>&1 | grab)
