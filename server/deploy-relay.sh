@@ -3,7 +3,7 @@
 railway(){ timeout 180 proot -b "$PREFIX/etc/resolv.conf:/etc/resolv.conf" railway "$@"; }
 REPO=sudosilo/2026-11-27-orange-parallaxwire
 cd "$(dirname "$0")" || exit 1
-LOG="$PWD/deploy-log.txt"
+LOG="${TMPDIR:-$PREFIX/tmp}/pw-deploy.log"
 putfile(){ local SHA B64; SHA=$(gh api "repos/$REPO/contents/$1" -q .sha 2>/dev/null); B64=$(base64 < "$2" | tr -d '\n')
   if [ -n "$SHA" ]; then gh api -X PUT "repos/$REPO/contents/$1" -f message="$3" -f content="$B64" -f sha="$SHA" >/dev/null
   else gh api -X PUT "repos/$REPO/contents/$1" -f message="$3" -f content="$B64" >/dev/null; fi; }
