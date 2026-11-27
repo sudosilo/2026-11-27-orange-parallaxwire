@@ -58,7 +58,7 @@ button:disabled{opacity:.5}
 <body>
 <header>
 <h1>Parallax Wire</h1>
-<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 6</p>
+<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 7</p>
 </header>
 <main>
 <div class="side">
@@ -300,35 +300,17 @@ function drawDepth(){const R=state.result;if(!R)return;const old=$('depthFig');i
 /* plane plus parallax alignment */
 const applyH=(H,x,y)=>{const z=H[6]*x+H[7]*y+H[8];return [(H[0]*x+H[1]*y+H[2])/z,(H[3]*x+H[4]*y+H[5])/z];};
 function invH(m){const [a,b,c,d,e,f,g,h,i]=m;const A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,det=a*A+b*B+c*C;return [A/det,-(b*i-c*h)/det,(b*f-c*e)/det,B/det,(a*i-c*g)/det,-(a*f-c*d)/det,C/det,-(a*h-b*g)/det,(a*e-b*d)/det];}
-function orbMatches(cv,A8,B8,w,h){
-  const a=cv.matFromArray(h,w,cv.CV_8UC1,A8),b=cv.matFromArray(h,w,cv.CV_8UC1,B8),none=new cv.Mat();
-  const orb=new cv.ORB(5000),ka=new cv.KeyPointVector(),kb=new cv.KeyPointVector(),da=new cv.Mat(),db=new cv.Mat();
-  orb.detectAndCompute(a,none,ka,da);orb.detectAndCompute(b,none,kb,db);
-  const pts=[];
-  if(da.rows>8&&db.rows>8){const bf=new cv.BFMatcher(cv.NORM_HAMMING,false),mm=new cv.DMatchVectorVector();bf.knnMatch(da,db,mm,2);
-    for(let i=0;i<mm.size();i++){const pr=mm.get(i);if(pr.size()<2)continue;const m0=pr.get(0),m1=pr.get(1);if(m0.distance<0.8*m1.distance){const p=ka.get(m0.queryIdx).pt,q=kb.get(m0.trainIdx).pt;pts.push([p.x,p.y,q.x,q.y]);}}
-    bf.delete();mm.delete();}
-  [a,b,none,orb,ka,kb,da,db].forEach(o=>o.delete());
-  return pts;
-}
-function homog(cv,pts){
-  const n=pts.length;if(n<12)return null;
-  const s=cv.matFromArray(n,1,cv.CV_32FC2,pts.flatMap(p=>[p[2],p[3]])),d=cv.matFromArray(n,1,cv.CV_32FC2,pts.flatMap(p=>[p[0],p[1]])),mask=new cv.Mat();
-  const Hm=cv.findHomography(s,d,cv.RANSAC,3,mask);
-  let out=null;if(Hm.rows===3){out={H:Array.from(Hm.data64F),inl:Array.from(mask.data)};}
-  [s,d,mask,Hm].forEach(o=>o.delete());return out;
-}
-function parallaxDir(pts,H,inl,fallback){
-  const v=[];for(let i=0;i<pts.length;i++){if(inl[i])continue;const [x,y]=applyH(H,pts[i][2],pts[i][3]);const dx=x-pts[i][0],dy=y-pts[i][1],m=Math.hypot(dx,dy);if(m>1.5)v.push([dx,dy,m]);}
-  if(v.length<8)return {u:fallback,mag:0,n:v.length};
-  let c=0,s=0;for(const [dx,dy,m] of v){const t=2*Math.atan2(dy,dx);c+=Math.cos(t);s+=Math.sin(t);}
-  let th=Math.atan2(s,c)/2,ux=Math.cos(th),uy=Math.sin(th);
-  const along=[];let pos=0,neg=0;
-  for(const [dx,dy,m] of v){const p=dx*ux+dy*uy,q=Math.abs(-dx*uy+dy*ux);if(q<Math.max(2,0.35*Math.abs(p))){along.push(Math.abs(p));if(p>0)pos++;else neg++;}}
-  if(along.length<8)return {u:fallback,mag:0,n:along.length};
-  if(neg>pos){ux=-ux;uy=-uy;}
-  along.sort((a,b)=>a-b);
-  return {u:[ux,uy],mag:along[Math.floor(along.length*0.9)],n:along.length};
+function parallaxDir(pts,H,inl,fallback,w){
+  const lim=(w||1000)*0.12,v=[];
+  for(let i=0;i<pts.length;i++){if(inl[i])continue;const [x,y]=applyH(H,pts[i][2],pts[i][3]);const dx=x-pts[i][0],dy=y-pts[i][1],m=Math.hypot(dx,dy);if(m>1.5&&m<lim)v.push([dx,dy,m,Math.atan2(dy,dx)]);}
+  if(v.length<6)return {u:fallback,mag:0,n:v.length};
+  const bins=new Float32Array(36);for(const q of v){const b=((Math.floor((q[3]+Math.PI)/(2*Math.PI)*36))%36+36)%36;bins[b]+=1;bins[(b+1)%36]+=0.5;bins[(b+35)%36]+=0.5;}
+  let bi=0;for(let i=1;i<36;i++)if(bins[i]>bins[bi])bi=i;
+  const th0=(bi+0.5)/36*2*Math.PI-Math.PI;let cx=0,cy=0;const sel=[];
+  for(const q of v){let d=q[3]-th0;d=Math.atan2(Math.sin(d),Math.cos(d));if(Math.abs(d)<0.35){cx+=q[0];cy+=q[1];sel.push(q);}}
+  if(sel.length<6)return {u:fallback,mag:0,n:sel.length};
+  const n=Math.hypot(cx,cy),ux=cx/n,uy=cy/n;const along=sel.map(q=>q[0]*ux+q[1]*uy).sort((a,b)=>a-b);
+  return {u:[ux,uy],mag:along[Math.floor(along.length*0.9)],n:sel.length};
 }
 function warpH(B,w,h,Hinv){
   const o=new Float32Array(w*h),ok=new Uint8Array(w*h);
@@ -351,13 +333,71 @@ function unrot(d,v,F){
   for(let y=0;y<F.h;y++)for(let x=0;x<F.w;x++){const dx=x-F.cx,dy=y-F.cy;const X=Math.round(F.cX+F.c*dx+F.s*dy),Y=Math.round(F.cY-F.s*dx+F.c*dy);if(X<0||Y<0||X>=F.W2||Y>=F.H2)continue;const q=Y*F.W2+X;if(v[q]){o[y*F.w+x]=d[q];m[y*F.w+x]=1;}}
   return {d:o,valid:m};
 }
+/* built in feature matching: corners, rotated patch descriptors, RANSAC homography */
+function blurG(g,w,h){const t=new Float32Array(w*h),o=new Float32Array(w*h),k=[1,4,6,4,1];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0;for(let i=-2;i<=2;i++)s+=k[i+2]*g[y*w+Math.min(w-1,Math.max(0,x+i))];t[y*w+x]=s/16;}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0;for(let i=-2;i<=2;i++)s+=k[i+2]*t[Math.min(h-1,Math.max(0,y+i))*w+x];o[y*w+x]=s/16;}return o;}
+function corners(b,w,h,n){
+  const N=w*h,xx=new Float32Array(N),yy=new Float32Array(N),xy=new Float32Array(N);
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const p=y*w+x;
+    const gx=(b[p-w+1]+2*b[p+1]+b[p+w+1])-(b[p-w-1]+2*b[p-1]+b[p+w-1]),gy=(b[p+w-1]+2*b[p+w]+b[p+w+1])-(b[p-w-1]+2*b[p-w]+b[p-w+1]);
+    xx[p]=gx*gx;yy[p]=gy*gy;xy[p]=gx*gy;}
+  const I=new Float64Array((w+1)*(h+1)),A=new Float32Array(N),B=new Float32Array(N),C=new Float32Array(N);
+  boxMean(xx,w,h,2,A,I);boxMean(yy,w,h,2,B,I);boxMean(xy,w,h,2,C,I);
+  const R=new Float32Array(N);for(let p=0;p<N;p++){const a=A[p],c=B[p],d=C[p];R[p]=(a+c)/2-Math.sqrt(((a-c)/2)**2+d*d);}
+  const gx=8,gy=6,per=Math.ceil(n/(gx*gy)),out=[],m=14;
+  for(let cy=0;cy<gy;cy++)for(let cx=0;cx<gx;cx++){
+    const x0=Math.max(m,Math.floor(cx*w/gx)),x1=Math.min(w-m,Math.floor((cx+1)*w/gx)),y0=Math.max(m,Math.floor(cy*h/gy)),y1=Math.min(h-m,Math.floor((cy+1)*h/gy));
+    const cand=[];
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const p=y*w+x,v=R[p];if(v<=1e-4)continue;let mx=true;
+      for(let j=-3;j<=3&&mx;j++)for(let i=-3;i<=3;i++){if((i||j)&&R[p+j*w+i]>v){mx=false;break;}}if(mx)cand.push([v,x,y]);}
+    cand.sort((a,b)=>b[0]-a[0]);for(let k=0;k<Math.min(per,cand.length);k++)out.push([cand[k][1],cand[k][2]]);}
+  return out;
+}
+function describe(b,w,h,pts){
+  const D=[],keep=[];
+  for(const [x,y] of pts){let m10=0,m01=0;for(let j=-7;j<=7;j++)for(let i=-7;i<=7;i++){if(i*i+j*j>49)continue;const v=b[(y+j)*w+x+i];m10+=i*v;m01+=j*v;}
+    const a=Math.atan2(m01,m10),ca=Math.cos(a),sa=Math.sin(a),d=new Float32Array(64);let s=0,s2=0,k=0;
+    for(let j=0;j<8;j++)for(let i=0;i<8;i++){const u=(i-3.5)*1.6,v=(j-3.5)*1.6,fx=x+ca*u-sa*v,fy=y+sa*u+ca*v;
+      const x0=Math.floor(fx),y0=Math.floor(fy),tx=fx-x0,ty=fy-y0,p=y0*w+x0;
+      const val=(b[p]*(1-tx)+b[p+1]*tx)*(1-ty)+(b[p+w]*(1-tx)+b[p+w+1]*tx)*ty;d[k++]=val;s+=val;s2+=val*val;}
+    const mean=s/64,sd=Math.sqrt(Math.max(1e-9,s2/64-mean*mean));if(sd<1.5)continue;
+    for(let q=0;q<64;q++)d[q]=(d[q]-mean)/(sd*8);D.push(d);keep.push([x,y]);}
+  return {D,pts:keep};
+}
+function featMatches(A8,B8,w,h){
+  const ba=blurG(A8,w,h),bb=blurG(B8,w,h);
+  const da=describe(ba,w,h,corners(ba,w,h,1200)),db=describe(bb,w,h,corners(bb,w,h,1200));
+  const na=da.D.length,nb=db.D.length,bestA=new Int32Array(na).fill(-1),sA=new Float32Array(na).fill(-2),s2A=new Float32Array(na).fill(-2),bestB=new Int32Array(nb).fill(-1),sB=new Float32Array(nb).fill(-2);
+  for(let i=0;i<na;i++){const a=da.D[i];for(let j=0;j<nb;j++){const b=db.D[j];let s=0;for(let q=0;q<64;q++)s+=a[q]*b[q];
+    if(s>sA[i]){s2A[i]=sA[i];sA[i]=s;bestA[i]=j;}else if(s>s2A[i])s2A[i]=s;if(s>sB[j]){sB[j]=s;bestB[j]=i;}}}
+  const out=[];for(let i=0;i<na;i++){const j=bestA[i];if(j<0||bestB[j]!==i||sA[i]<0.75)continue;if((1-sA[i])>0.8*(1-s2A[i]))continue;out.push([da.pts[i][0],da.pts[i][1],db.pts[j][0],db.pts[j][1]]);}
+  return out;
+}
+function solveLin(M,v,n){for(let c=0;c<n;c++){let piv=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;if(Math.abs(M[piv][c])<1e-12)return null;[M[c],M[piv]]=[M[piv],M[c]];[v[c],v[piv]]=[v[piv],v[c]];
+  for(let r=0;r<n;r++){if(r===c)continue;const f=M[r][c]/M[c][c];if(!f)continue;for(let k=c;k<n;k++)M[r][k]-=f*M[c][k];v[r]-=f*v[c];}}return v.map((x,i)=>x/M[i][i]);}
+function fitH(pairs){const n=pairs.length;const M=[...Array(8)].map(()=>new Array(8).fill(0)),v=new Array(8).fill(0);
+  for(const p of pairs){const X=p[2],Y=p[3],u=p[0],w=p[1];const r1=[X,Y,1,0,0,0,-u*X,-u*Y],r2=[0,0,0,X,Y,1,-w*X,-w*Y];
+    for(const [r,t] of [[r1,u],[r2,w]])for(let i=0;i<8;i++){v[i]+=r[i]*t;for(let j=0;j<8;j++)M[i][j]+=r[i]*r[j];}}
+  const h=solveLin(M,v,8);return h?[...h,1]:null;}
+function homog(cv,pts){
+  const n=pts.length;if(n<12)return null;
+  let best=null,bestN=0;const err=(H,p)=>{const [x,y]=applyH(H,p[2],p[3]);return Math.hypot(x-p[0],y-p[1]);};
+  for(let it=0;it<1500;it++){const s=new Set();while(s.size<4)s.add(Math.floor(Math.random()*n));const H=fitH([...s].map(i=>pts[i]));if(!H)continue;
+    let c=0;for(const p of pts)if(err(H,p)<3)c++;if(c>bestN){bestN=c;best=H;}}
+  if(!best||bestN<8)return null;
+  for(let r=0;r<2;r++){const inl=pts.filter(p=>err(best,p)<3);const H=fitH(inl);if(H)best=H;}
+  return {H:best,inl:pts.map(p=>err(best,p)<3?1:0)};
+}
+function orbMatches(cv,A8,B8,w,h){return featMatches(A8,B8,w,h);}
 async function planePair(cv,A,B,W,H,M,fallbackU,win,rangePct,label){
+  setStatus(label+' finding matching points...');await tick();
   const pts=orbMatches(cv,M.a,M.b,M.w,M.h);
   let hg=null;
   if(M.bg){const bgp=pts.filter(p=>!M.bg[Math.min(M.h-1,Math.round(p[1]))*M.w+Math.min(M.w-1,Math.round(p[0]))]);if(bgp.length>=16){const h2=homog(cv,bgp);if(h2){const inl=pts.map(p=>{const [x,y]=applyH(h2.H,p[2],p[3]);return Math.hypot(x-p[0],y-p[1])<3?1:0;});hg={H:h2.H,inl};}}}
   if(!hg)hg=homog(cv,pts);if(!hg)return null;
   const ninl=hg.inl.reduce((s,x)=>s+x,0);if(ninl<10)return null;
-  const pd=parallaxDir(pts,hg.H,hg.inl,fallbackU);
+  const pd=parallaxDir(pts,hg.H,hg.inl,fallbackU,M.w);
   const s=W/M.w,Hm=hg.H,Hw=[Hm[0],Hm[1],Hm[2]*s,Hm[3],Hm[4],Hm[5]*s,Hm[6]/s,Hm[7]/s,Hm[8]];
   const wb=warpH(B,W,H,invH(Hw));
   const th=Math.atan2(pd.u[1],pd.u[0]),F=rotFrame(W,H,th);
@@ -369,16 +409,6 @@ async function planePair(cv,A,B,W,H,M,fallbackU,win,rangePct,label){
   return {d:back.d,valid:back.valid,scale:pd.mag>0?pd.mag*s:R/2,inliers:ninl,matches:pts.length,dirFound:pd.mag>0};
 }
 
-let cvP=null;
-function loadCV(){if(cvP)return cvP;cvP=new Promise((res,rej)=>{
-  const t0=Date.now();let done=false;const ok=c=>{if(!done){done=true;res(c);}},bad=e=>{if(!done){done=true;cvP=null;rej(e);}};
-  const poll=async()=>{if(done)return;let c=window.cv;
-    if(c&&typeof c.Mat==='function'&&typeof c.ORB==='function')return ok(c);
-    if(c instanceof Promise){try{const m=await c;if(m&&typeof m.Mat==='function'){window.cv=m;return ok(m);}}catch(e){}}
-    if(Date.now()-t0>60000)return bad(new Error('OpenCV timed out'));
-    setTimeout(poll,250);};
-  const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';sc.async=true;
-  sc.onload=()=>poll();sc.onerror=()=>bad(new Error('OpenCV did not load'));document.head.appendChild(sc);});return cvP;}
 
 /* object cutout, Segment Anything (SlimSAM) as used in Explode */
 const SAM_MODEL='Xenova/slimsam-77-uniform';
@@ -429,18 +459,17 @@ async function processViews(){
       const A=grays[state.ref];guide=A;
       grays.forEach((g,i)=>{if(i!==state.ref)matchStats(g,A);addStage(grayCanvas(g,W,H),i===state.ref?'Reference, refined':'View '+(i+1)+', refined');});
       const N=W*H,sum=new Float32Array(N),cnt=new Float32Array(N);
-      setStatus('Loading matcher...');await tick();
-      let cvLib=null;try{cvLib=await loadCV();}catch(e){notes.push('OpenCV did not load, used basic alignment');}
+      const cvLib={builtin:true};
       const MW=Math.min(720,refF.width),MH=Math.round(MW*H/W);
       const Mg=cvLib?state.frames.map(f=>{const g=toGray(f,MW,MH);autoContrast(g);return Uint8Array.from(g,v=>v*255);}):[];
       let maskM=null;
       if($('cutout').checked){
-        try{setStatus('Finding the object...');await tick();
+        try{setStatus('Finding the object (first run downloads the finder)...');await tick();
           const SW=Math.min(1024,refF.width),SH=Math.round(SW*H/W);
-          const mk=await samMask(refF,state.objPt[0],state.objPt[1],SW,SH);
+          const mk=await Promise.race([samMask(refF,state.objPt[0],state.objPt[1],SW,SH),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),120000))]);
           if(mk){maskW=scaleMask(mk,SW,SH,W,H);maskM=dilate(scaleMask(mk,SW,SH,MW,MH),MW,MH,6);addStage(maskStage(A,maskW,W,H),'Object found');}
           else notes.push('Object finder found nothing at the tap point');
-        }catch(e){notes.push('Object finder did not load');}
+        }catch(e){notes.push(e.message==='timeout'?'Object finder took too long, skipped':'Object finder did not load');}
       }
       for(let i=0;i<grays.length;i++){
         if(i===state.ref)continue;
