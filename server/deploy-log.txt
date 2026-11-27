@@ -4,3 +4,7 @@ railway
 /data/data/com.termux/files/usr/bin/proot
 /data/data/com.termux/files/usr/bin/gh
 == start
+railway 5.75.0
+
+/data/data/com.termux/files/home/2026-11-27-orange-parallaxwire/server
+== status
