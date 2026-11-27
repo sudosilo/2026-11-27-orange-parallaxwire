@@ -58,7 +58,7 @@ button:disabled{opacity:.5}
 <body>
 <header>
 <h1>Parallax Wire</h1>
-<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 3</p>
+<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 4</p>
 </header>
 <main>
 <div class="side">
@@ -363,9 +363,15 @@ async function planePair(cv,A,B,W,H,M,fallbackU,win,rangePct,label){
 }
 
 let cvP=null;
-function loadCV(){if(cvP)return cvP;cvP=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';sc.async=true;
-  sc.onload=async()=>{try{let c=window.cv;if(c instanceof Promise)c=await c;else if(!c.Mat)await new Promise(r=>{c.onRuntimeInitialized=r;});res(c);}catch(e){rej(e);}};
-  sc.onerror=()=>{cvP=null;rej(new Error('OpenCV did not load'));};document.head.appendChild(sc);});return cvP;}
+function loadCV(){if(cvP)return cvP;cvP=new Promise((res,rej)=>{
+  const t0=Date.now();let done=false;const ok=c=>{if(!done){done=true;res(c);}},bad=e=>{if(!done){done=true;cvP=null;rej(e);}};
+  const poll=async()=>{if(done)return;let c=window.cv;
+    if(c&&typeof c.Mat==='function'&&typeof c.ORB==='function')return ok(c);
+    if(c instanceof Promise){try{const m=await c;if(m&&typeof m.Mat==='function'){window.cv=m;return ok(m);}}catch(e){}}
+    if(Date.now()-t0>60000)return bad(new Error('OpenCV timed out'));
+    setTimeout(poll,250);};
+  const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';sc.async=true;
+  sc.onload=()=>poll();sc.onerror=()=>bad(new Error('OpenCV did not load'));document.head.appendChild(sc);});return cvP;}
 
 /* processing */
 async function processViews(){
