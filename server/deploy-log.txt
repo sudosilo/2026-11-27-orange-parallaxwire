@@ -16,3 +16,7 @@ No linked project found. Run railway link to connect to a project
 Created project 2026-11-27-orange-parallaxwire on Rex Project
 https://railway.com/project/34decc95-fe8d-41f5-bbbb-8125a975b549
 == add
+> What do you need? Empty Service
+> Enter a service name relay
+> Enter a variable 
+== up
