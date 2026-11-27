@@ -15,3 +15,10 @@ No linked project found. Run railway link to connect to a project
 No linked project found. Run railway link to connect to a project
   → Run `railway link` to connect to a project.
 == up
+No linked project found. Run railway link to connect to a project
+  → Run `railway link` to connect to a project.
+No linked project found. Run railway link to connect to a project
+  → Run `railway link` to connect to a project.
+No linked project found. Run railway link to connect to a project
+  → Run `railway link` to connect to a project.
+STOPPED at railway up
