@@ -58,7 +58,7 @@ button:disabled{opacity:.5}
 <body>
 <header>
 <h1>Parallax Wire</h1>
-<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 4</p>
+<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 5</p>
 </header>
 <main>
 <div class="side">
@@ -95,7 +95,9 @@ button:disabled{opacity:.5}
 <label>Search range, percent of width <span class="val" id="range_v"></span></label><input type="range" id="range" min="4" max="40" step="1" value="15">
 <label>Match window <span class="val" id="win_v"></span></label><input type="range" id="win" min="2" max="7" step="1" value="3">
 <label>Smoothing passes <span class="val" id="smooth_v"></span></label><input type="range" id="smooth" min="0" max="6" step="1" value="2">
-<div class="row"><button class="primary" id="process" disabled>Process</button></div>
+<label class="chk"><input type="checkbox" id="stack" checked>Stack captures into one model</label>
+<div class="row"><button class="primary" id="process" disabled>Process</button><button id="resetStack">Reset stack</button></div>
+<div class="hint" id="stackInfo">Stack empty.</div>
 </section>
 <section class="panel">
 <h2>3. Wireframe</h2>
@@ -187,7 +189,7 @@ async function handleFiles(list){
   }
   let note='';
   if(frames.length===1&&($('sbs').checked||frames[0].width/frames[0].height>=1.8)){frames=await splitSBS(frames[0]);note=' Split side by side image.';}
-  state.frames=frames.slice(0,4);state.ref=0;state.model=null;
+  state.frames=frames.slice(0,4);state.ref=0;state.model=null;state.stack=null;$('stackInfo').textContent='Stack empty.';
   renderThumbs();$('process').disabled=state.frames.length<2;
   setStatus(state.frames.length+' views loaded.'+note+(state.frames.length<2?' Need at least two.':' Press Process.'));
 }
@@ -384,7 +386,7 @@ async function processViews(){
     const H=Math.round(W*refF.height/refF.width);
     const tw=Math.min(1280,refF.width),th=Math.round(tw*refF.height/refF.width);
     setStatus('Refining photo...');await tick();
-    const tex=refineColor(refF,tw,th,sharp);addStage(tex,'Refined photo');
+    let tex=refineColor(refF,tw,th,sharp);addStage(tex,'Refined photo');
     let relief,hole,guide,notes=[];
     if(depthMode){
       relief=median3(toGray(state.frames[state.frames.length-1],W,H),W,H);hole=new Uint8Array(W*H);
@@ -426,6 +428,25 @@ async function processViews(){
         const dev=vals.map(x=>Math.abs(x-med)).sort((x,y)=>x-y)[Math.floor(vals.length*0.9)]||1;
         for(let p=0;p<N;p++)if(v[p]){sum[p]+=sgn*(d[p]-med)/dev;cnt[p]++;}
       }
+      if($('stack').checked&&cvLib){
+        const S=state.stack;
+        if(S&&S.W===W&&S.H===H&&S.MW===MW&&S.MH===MH){
+          const pts=orbMatches(cvLib,S.ref8,Mg[state.ref],MW,MH),hg=homog(cvLib,pts);
+          if(hg&&hg.inl.reduce((a,b)=>a+b,0)>=10){
+            const sc=W/MW,Hm=hg.H,Hw=[Hm[0],Hm[1],Hm[2]*sc,Hm[3],Hm[4],Hm[5]*sc,Hm[6]/sc,Hm[7]/sc,Hm[8]],Hi=invH(Hw);
+            const mean=new Float32Array(N),vm=new Float32Array(N);for(let p=0;p<N;p++)if(cnt[p]>0){mean[p]=sum[p]/cnt[p];vm[p]=1;}
+            const wm=warpH(mean,W,H,Hi),wv=warpH(vm,W,H,Hi);
+            for(let p=0;p<N;p++)if(wm.ok[p]&&wv.img[p]>0.99){S.sum[p]+=wm.img[p];S.cnt[p]+=1;}
+            S.n++;notes.push('Stacked '+S.n+' captures');
+          }else notes.push('This capture did not line up with the stack, shown alone');
+        }else{
+          const ss=new Float32Array(N),cc=new Float32Array(N);for(let p=0;p<N;p++)if(cnt[p]>0){ss[p]=sum[p]/cnt[p];cc[p]=1;}
+          state.stack={W,H,MW,MH,ref8:Mg[state.ref],guide:A,tex,sum:ss,cnt:cc,n:1};
+        }
+        const S2=state.stack;
+        if(S2&&notes[notes.length-1]!=='This capture did not line up with the stack, shown alone'){sum.set(S2.sum);cnt.set(S2.cnt);guide=S2.guide;tex=S2.tex;}
+        $('stackInfo').textContent=state.stack?('Stack holds '+state.stack.n+' capture'+(state.stack.n>1?'s':'')+'.'):'Stack empty.';
+      }
       relief=new Float32Array(N);hole=new Uint8Array(N);const valid=new Uint8Array(N);
       for(let p=0;p<N;p++){if(cnt[p]>0){relief[p]=sum[p]/cnt[p];valid[p]=1;}else hole[p]=1;}
       if(!valid.some(x=>x))throw new Error('No matches found. Try a larger search range or check the view order.');
@@ -437,12 +458,13 @@ async function processViews(){
     if($('flip').checked)for(let p=0;p<relief.length;p++)relief[p]=1-relief[p];
     const texture=new THREE.CanvasTexture(tex);texture.colorSpace=THREE.SRGBColorSpace;
     if(state.result&&state.result.texture)state.result.texture.dispose();
-    state.result={relief,hole,w:W,h:H,color:tex,texture,cdata:tex.getContext('2d').getImageData(0,0,tw,th).data,cw:tw,ch:th};
+    state.result={relief,hole,w:W,h:H,color:tex,texture,cdata:tex.getContext('2d').getImageData(0,0,tex.width,tex.height).data,cw:tex.width,ch:tex.height};
     state.model=null;drawDepth();buildImageMesh();if(notes.length)setStatus($('status').textContent+' '+notes.join('. ')+'.');
   }catch(e){setStatus('Processing stopped: '+e.message);}
   $('process').disabled=state.frames.length<2;
 }
 $('process').addEventListener('click',processViews);
+$('resetStack').addEventListener('click',()=>{state.stack=null;$('stackInfo').textContent='Stack empty.';});
 
 /* mesh building */
 function lineMat(color){return new THREE.LineBasicMaterial({color,transparent:true,opacity:0.9});}
