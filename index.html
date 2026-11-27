@@ -58,7 +58,7 @@ button:disabled{opacity:.5}
 <body>
 <header>
 <h1>Parallax Wire</h1>
-<p>Multi phone parallax photos and 3D captures to refined images and wireframes</p>
+<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 3</p>
 </header>
 <main>
 <div class="side">
@@ -366,7 +366,6 @@ let cvP=null;
 function loadCV(){if(cvP)return cvP;cvP=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';sc.async=true;
   sc.onload=async()=>{try{let c=window.cv;if(c instanceof Promise)c=await c;else if(!c.Mat)await new Promise(r=>{c.onRuntimeInitialized=r;});res(c);}catch(e){rej(e);}};
   sc.onerror=()=>{cvP=null;rej(new Error('OpenCV did not load'));};document.head.appendChild(sc);});return cvP;}
-setTimeout(()=>loadCV().catch(()=>{}),1500);
 
 /* processing */
 async function processViews(){
