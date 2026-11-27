@@ -1,24 +1,6 @@
-Fri Nov 27 10:25:00 PST 2026
+Fri Nov 27 10:44:29 PST 2026
 Linux localhost 5.15.197-android13-8-34343818-abS918U1UEU8GZIF #1 SMP PREEMPT Mon Sep 28 11:11:22 UTC 2026 aarch64 Android
 railway
 /data/data/com.termux/files/usr/bin/proot
 /data/data/com.termux/files/usr/bin/gh
 == start
-railway 5.75.0
-
-/data/data/com.termux/files/home/2026-11-27-orange-parallaxwire/server
-== status
-Railway project already linked.
-== add
-No linked project found. Run railway link to connect to a project
-  → Run `railway link` to connect to a project.
-No linked project found. Run railway link to connect to a project
-  → Run `railway link` to connect to a project.
-== up
-No linked project found. Run railway link to connect to a project
-  → Run `railway link` to connect to a project.
-No linked project found. Run railway link to connect to a project
-  → Run `railway link` to connect to a project.
-No linked project found. Run railway link to connect to a project
-  → Run `railway link` to connect to a project.
-STOPPED at railway up
