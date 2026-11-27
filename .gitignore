@@ -1,1 +1,3 @@
 node_modules
+server/deploy-log.txt.clean
+server/relay.txt
