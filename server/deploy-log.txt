@@ -8,3 +8,11 @@ railway 5.75.0
 
 /data/data/com.termux/files/home/2026-11-27-orange-parallaxwire/server
 == status
+No linked project found. Run railway link to connect to a project
+  → Run `railway link` to connect to a project.
+> Select a workspace Rex Project
+> Project Name 2026-11-27-orange-parallaxwire
+
+Created project 2026-11-27-orange-parallaxwire on Rex Project
+https://railway.com/project/34decc95-fe8d-41f5-bbbb-8125a975b549
+== add
