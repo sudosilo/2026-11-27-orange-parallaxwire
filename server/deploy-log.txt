@@ -8,3 +8,5 @@ railway 5.75.0
 
 /data/data/com.termux/files/home/2026-11-27-orange-parallaxwire/server
 == status
+Railway project already linked.
+== add
