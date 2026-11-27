@@ -292,6 +292,82 @@ function grayCanvas(g,w,h,hole){const c=document.createElement('canvas');c.width
 function addStage(canvas,label,id){const f=document.createElement('figure');if(id)f.id=id;const cap=document.createElement('figcaption');cap.textContent=label;f.append(canvas,cap);$('stages').append(f);}
 function drawDepth(){const R=state.result;if(!R)return;const old=$('depthFig');if(old)old.remove();R.depthCanvas=grayCanvas(R.relief,R.w,R.h,R.hole);addStage(R.depthCanvas,'Depth map, light is near','depthFig');}
 
+/* plane plus parallax alignment */
+const applyH=(H,x,y)=>{const z=H[6]*x+H[7]*y+H[8];return [(H[0]*x+H[1]*y+H[2])/z,(H[3]*x+H[4]*y+H[5])/z];};
+function invH(m){const [a,b,c,d,e,f,g,h,i]=m;const A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,det=a*A+b*B+c*C;return [A/det,-(b*i-c*h)/det,(b*f-c*e)/det,B/det,(a*i-c*g)/det,-(a*f-c*d)/det,C/det,-(a*h-b*g)/det,(a*e-b*d)/det];}
+function orbMatches(cv,A8,B8,w,h){
+  const a=cv.matFromArray(h,w,cv.CV_8UC1,A8),b=cv.matFromArray(h,w,cv.CV_8UC1,B8),none=new cv.Mat();
+  const orb=new cv.ORB(5000),ka=new cv.KeyPointVector(),kb=new cv.KeyPointVector(),da=new cv.Mat(),db=new cv.Mat();
+  orb.detectAndCompute(a,none,ka,da);orb.detectAndCompute(b,none,kb,db);
+  const pts=[];
+  if(da.rows>8&&db.rows>8){const bf=new cv.BFMatcher(cv.NORM_HAMMING,false),mm=new cv.DMatchVectorVector();bf.knnMatch(da,db,mm,2);
+    for(let i=0;i<mm.size();i++){const pr=mm.get(i);if(pr.size()<2)continue;const m0=pr.get(0),m1=pr.get(1);if(m0.distance<0.8*m1.distance){const p=ka.get(m0.queryIdx).pt,q=kb.get(m0.trainIdx).pt;pts.push([p.x,p.y,q.x,q.y]);}}
+    bf.delete();mm.delete();}
+  [a,b,none,orb,ka,kb,da,db].forEach(o=>o.delete());
+  return pts;
+}
+function homog(cv,pts){
+  const n=pts.length;if(n<12)return null;
+  const s=cv.matFromArray(n,1,cv.CV_32FC2,pts.flatMap(p=>[p[2],p[3]])),d=cv.matFromArray(n,1,cv.CV_32FC2,pts.flatMap(p=>[p[0],p[1]])),mask=new cv.Mat();
+  const Hm=cv.findHomography(s,d,cv.RANSAC,3,mask);
+  let out=null;if(Hm.rows===3){out={H:Array.from(Hm.data64F),inl:Array.from(mask.data)};}
+  [s,d,mask,Hm].forEach(o=>o.delete());return out;
+}
+function parallaxDir(pts,H,inl,fallback){
+  const v=[];for(let i=0;i<pts.length;i++){if(inl[i])continue;const [x,y]=applyH(H,pts[i][2],pts[i][3]);const dx=x-pts[i][0],dy=y-pts[i][1],m=Math.hypot(dx,dy);if(m>1.5)v.push([dx,dy,m]);}
+  if(v.length<8)return {u:fallback,mag:0,n:v.length};
+  let c=0,s=0;for(const [dx,dy,m] of v){const t=2*Math.atan2(dy,dx);c+=Math.cos(t);s+=Math.sin(t);}
+  let th=Math.atan2(s,c)/2,ux=Math.cos(th),uy=Math.sin(th);
+  const along=[];let pos=0,neg=0;
+  for(const [dx,dy,m] of v){const p=dx*ux+dy*uy,q=Math.abs(-dx*uy+dy*ux);if(q<Math.max(2,0.35*Math.abs(p))){along.push(Math.abs(p));if(p>0)pos++;else neg++;}}
+  if(along.length<8)return {u:fallback,mag:0,n:along.length};
+  if(neg>pos){ux=-ux;uy=-uy;}
+  along.sort((a,b)=>a-b);
+  return {u:[ux,uy],mag:along[Math.floor(along.length*0.9)],n:along.length};
+}
+function warpH(B,w,h,Hinv){
+  const o=new Float32Array(w*h),ok=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const [fx,fy]=applyH(Hinv,x,y);if(fx<0||fy<0||fx>w-1||fy>h-1)continue;
+    const x0=Math.floor(fx),y0=Math.floor(fy),x1=Math.min(w-1,x0+1),y1=Math.min(h-1,y0+1),tx=fx-x0,ty=fy-y0;
+    o[y*w+x]=(B[y0*w+x0]*(1-tx)+B[y0*w+x1]*tx)*(1-ty)+(B[y1*w+x0]*(1-tx)+B[y1*w+x1]*tx)*ty;ok[y*w+x]=1;}
+  return {img:o,ok};
+}
+function rotFrame(w,h,th){const c=Math.cos(th),s=Math.sin(th);const W2=Math.ceil(Math.abs(w*c)+Math.abs(h*s)),H2=Math.ceil(Math.abs(w*s)+Math.abs(h*c));return {w,h,W2,H2,c,s,cx:(w-1)/2,cy:(h-1)/2,cX:(W2-1)/2,cY:(H2-1)/2};}
+function rotImg(img,ok,F){
+  const o=new Float32Array(F.W2*F.H2),m=new Uint8Array(F.W2*F.H2);
+  for(let Y=0;Y<F.H2;Y++)for(let X=0;X<F.W2;X++){const dx=X-F.cX,dy=Y-F.cY;const fx=F.cx+F.c*dx-F.s*dy,fy=F.cy+F.s*dx+F.c*dy;if(fx<0||fy<0||fx>F.w-1||fy>F.h-1)continue;
+    const x0=Math.floor(fx),y0=Math.floor(fy),x1=Math.min(F.w-1,x0+1),y1=Math.min(F.h-1,y0+1),tx=fx-x0,ty=fy-y0,w=F.w;
+    if(ok&&!(ok[y0*w+x0]&&ok[y1*w+x1]))continue;
+    o[Y*F.W2+X]=(img[y0*w+x0]*(1-tx)+img[y0*w+x1]*tx)*(1-ty)+(img[y1*w+x0]*(1-tx)+img[y1*w+x1]*tx)*ty;m[Y*F.W2+X]=1;}
+  return {img:o,ok:m};
+}
+function unrot(d,v,F){
+  const o=new Float32Array(F.w*F.h),m=new Uint8Array(F.w*F.h);
+  for(let y=0;y<F.h;y++)for(let x=0;x<F.w;x++){const dx=x-F.cx,dy=y-F.cy;const X=Math.round(F.cX+F.c*dx+F.s*dy),Y=Math.round(F.cY-F.s*dx+F.c*dy);if(X<0||Y<0||X>=F.W2||Y>=F.H2)continue;const q=Y*F.W2+X;if(v[q]){o[y*F.w+x]=d[q];m[y*F.w+x]=1;}}
+  return {d:o,valid:m};
+}
+async function planePair(cv,A,B,W,H,M,fallbackU,win,rangePct,label){
+  const pts=orbMatches(cv,M.a,M.b,M.w,M.h);
+  const hg=homog(cv,pts);if(!hg)return null;
+  const ninl=hg.inl.reduce((s,x)=>s+x,0);if(ninl<10)return null;
+  const pd=parallaxDir(pts,hg.H,hg.inl,fallbackU);
+  const s=W/M.w,Hm=hg.H,Hw=[Hm[0],Hm[1],Hm[2]*s,Hm[3],Hm[4],Hm[5]*s,Hm[6]/s,Hm[7]/s,Hm[8]];
+  const wb=warpH(B,W,H,invH(Hw));
+  const th=Math.atan2(pd.u[1],pd.u[0]),F=rotFrame(W,H,th);
+  const ra=rotImg(A,null,F),rb=rotImg(wb.img,wb.ok,F);
+  let R=pd.mag>0?Math.ceil(1.4*pd.mag*s)+4:Math.round(W*rangePct/100);R=Math.max(6,Math.min(R,Math.round(F.W2/4)));
+  const m=await matchPair(ra.img,rb.img,F.W2,F.H2,0,R,win,label);
+  for(let p=0;p<m.d.length;p++){if(!m.valid[p])continue;const x=p%F.W2,xb=Math.round(x+m.d[p]);if(!ra.ok[p]||xb<0||xb>=F.W2||!rb.ok[p-x+xb])m.valid[p]=0;}
+  const back=unrot(m.d,m.valid,F);
+  return {d:back.d,valid:back.valid,scale:pd.mag>0?pd.mag*s:R/2,inliers:ninl,matches:pts.length,dirFound:pd.mag>0};
+}
+
+let cvP=null;
+function loadCV(){if(cvP)return cvP;cvP=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';sc.async=true;
+  sc.onload=async()=>{try{let c=window.cv;if(c instanceof Promise)c=await c;else if(!c.Mat)await new Promise(r=>{c.onRuntimeInitialized=r;});res(c);}catch(e){rej(e);}};
+  sc.onerror=()=>{cvP=null;rej(new Error('OpenCV did not load'));};document.head.appendChild(sc);});return cvP;}
+setTimeout(()=>loadCV().catch(()=>{}),1500);
+
 /* processing */
 async function processViews(){
   if(state.frames.length<2){setStatus('Load at least two views.');return;}
@@ -304,7 +380,7 @@ async function processViews(){
     const tw=Math.min(1280,refF.width),th=Math.round(tw*refF.height/refF.width);
     setStatus('Refining photo...');await tick();
     const tex=refineColor(refF,tw,th,sharp);addStage(tex,'Refined photo');
-    let relief,hole,guide;
+    let relief,hole,guide,notes=[];
     if(depthMode){
       relief=median3(toGray(state.frames[state.frames.length-1],W,H),W,H);hole=new Uint8Array(W*H);
       guide=toGray(refF,W,H);autoContrast(guide);
@@ -313,10 +389,24 @@ async function processViews(){
       const A=grays[state.ref];guide=A;
       grays.forEach((g,i)=>{if(i!==state.ref)matchStats(g,A);addStage(grayCanvas(g,W,H),i===state.ref?'Reference, refined':'View '+(i+1)+', refined');});
       const N=W*H,sum=new Float32Array(N),cnt=new Float32Array(N);
+      setStatus('Loading matcher...');await tick();
+      let cvLib=null;try{cvLib=await loadCV();}catch(e){notes.push('OpenCV did not load, used basic alignment');}
+      const MW=Math.min(720,refF.width),MH=Math.round(MW*H/W);
+      const Mg=cvLib?state.frames.map(f=>{const g=toGray(f,MW,MH);autoContrast(g);return Uint8Array.from(g,v=>v*255);}):[];
       for(let i=0;i<grays.length;i++){
         if(i===state.ref)continue;
         setStatus('Aligning view '+(i+1)+'...');await tick();
         const pr=posOf.get(state.frames[state.ref]),pi=posOf.get(state.frames[i]);let force=null,base=Math.abs(i-state.ref);
+        if(cvLib){
+          let fu=[1,0];if(pr&&pi){const ox=pi[0]-pr[0],oy=pi[1]-pr[1],n=Math.hypot(ox,oy)||1;fu=[ox/n,oy/n];}
+          let pp=null;try{pp=await planePair(cvLib,A,grays[i],W,H,{a:Mg[state.ref],b:Mg[i],w:MW,h:MH},fu,+$('win').value,+$('range').value,'View '+(i+1));}catch(e){pp=null;}
+          if(pp){
+            notes.push('View '+(i+1)+': '+pp.inliers+' of '+pp.matches+' points lined up'+(pp.dirFound?'':', offset direction guessed'));
+            for(let p=0;p<N;p++)if(pp.valid[p]){sum[p]+=pp.d[p]/pp.scale;cnt[p]++;}
+            continue;
+          }
+          notes.push('View '+(i+1)+': too few matching points, used basic alignment');
+        }
         if(pr&&pi){const ox=pi[0]-pr[0],oy=pi[1]-pr[1];if(ox&&oy)continue;force=oy?'v':'h';base=Math.abs(ox||oy);}
         let a=A,b=grays[i],w=W,h=H,trans=false,al=align(a,b,w,h);const lay=force||$('layout').value;
         if(lay==='v'||(lay==='auto'&&Math.abs(al.dy)>Math.abs(al.dx)*1.2)){a=transpose(A,W,H);b=transpose(grays[i],W,H);w=H;h=W;trans=true;al=align(a,b,w,h);}
@@ -328,7 +418,8 @@ async function processViews(){
         if(vals.length<N*0.02)continue;
         vals.sort((x,y)=>x-y);const med=vals[vals.length>>1];
         const sgn=Math.sign(al.dx||med)||1;
-        for(let p=0;p<N;p++)if(v[p]){sum[p]+=sgn*(d[p]-med)/base;cnt[p]++;}
+        const dev=vals.map(x=>Math.abs(x-med)).sort((x,y)=>x-y)[Math.floor(vals.length*0.9)]||1;
+        for(let p=0;p<N;p++)if(v[p]){sum[p]+=sgn*(d[p]-med)/dev;cnt[p]++;}
       }
       relief=new Float32Array(N);hole=new Uint8Array(N);const valid=new Uint8Array(N);
       for(let p=0;p<N;p++){if(cnt[p]>0){relief[p]=sum[p]/cnt[p];valid[p]=1;}else hole[p]=1;}
@@ -342,7 +433,7 @@ async function processViews(){
     const texture=new THREE.CanvasTexture(tex);texture.colorSpace=THREE.SRGBColorSpace;
     if(state.result&&state.result.texture)state.result.texture.dispose();
     state.result={relief,hole,w:W,h:H,color:tex,texture,cdata:tex.getContext('2d').getImageData(0,0,tw,th).data,cw:tw,ch:th};
-    state.model=null;drawDepth();buildImageMesh();
+    state.model=null;drawDepth();buildImageMesh();if(notes.length)setStatus($('status').textContent+' '+notes.join('. ')+'.');
   }catch(e){setStatus('Processing stopped: '+e.message);}
   $('process').disabled=state.frames.length<2;
 }
