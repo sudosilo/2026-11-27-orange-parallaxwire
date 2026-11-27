@@ -64,7 +64,7 @@ button:disabled{opacity:.5}
 <div class="side">
 <section class="panel">
 <h2>Phone rig</h2>
-<p class="hint">Open this page on each phone and tap Join. The first phone takes corner 1 and collects the photos. Mount phones in the frame corners to match.</p>
+<p class="hint">Open this page on each phone and tap Join. Each phone takes the next free corner. Mount phones in the frame corners to match.</p>
 <div class="frame" id="frame">
 <video id="cam" playsinline muted></video>
 <div class="corner" data-c="1"><div class="ph"></div><span>1</span></div>
@@ -135,7 +135,6 @@ import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import {PLYLoader} from 'three/addons/loaders/PLYLoader.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
-import {Peer} from 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/+esm';
 const $=id=>document.getElementById(id);
 const posOf=new WeakMap();
 const state={frames:[],ref:0,result:null,model:null,mesh:null};
@@ -422,98 +421,69 @@ let rt=0;const rebuild=()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.result)
 ['style','step','strength','cut','bgcut','angle','hideHoles'].forEach(id=>{$(id).addEventListener('input',rebuild);$(id).addEventListener('change',rebuild);});
 $('flip').addEventListener('change',()=>{const R=state.result;if(!R)return;for(let p=0;p<R.relief.length;p++)R.relief[p]=1-R.relief[p];drawDepth();buildImageMesh();});
 
-/* phone rig */
-const RIG='pw-20261127-orange-c';
-const ICE={config:{iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]}};
+/* phone rig, linked through the relay server */
 const POS={1:[0,0],2:[1,0],3:[0,1],4:[1,1]};
-const rig={peer:null,corner:0,hubConn:null,conns:new Map(),roster:new Set(),shot:new Set(),offset:0,best:1e9,pings:new Map(),stream:null,collect:null,cdTimer:0};
+const rig={ws:null,base:'',corner:0,roster:new Set(),shot:new Set(),offset:0,best:1e9,pings:new Map(),stream:null,cdTimer:0,shotId:0};
 const rigStatus=t=>{$('rigStatus').textContent=t;};
 function renderFrame(){
   document.querySelectorAll('.corner').forEach(el=>{const c=+el.dataset.c;el.className='corner'+(c===rig.corner?' you':rig.roster.has(c)?' on':'')+(rig.shot.has(c)?' shot':'');el.querySelector('span').textContent=c===rig.corner?'you':String(c);});
   $('shoot').disabled=!rig.corner||rig.roster.size<2;
-  $('leave').disabled=!rig.peer;
-  if(rig.corner)rigStatus('Corner '+rig.corner+(rig.corner===1?' (collector)':'')+'. '+rig.roster.size+' of 4 phones connected.');
+  $('leave').disabled=!rig.ws;
+  if(rig.corner)rigStatus('Corner '+rig.corner+'. '+rig.roster.size+' of 4 phones connected.');
 }
-function tryClaim(c){return new Promise(res=>{const p=new Peer(RIG+c,ICE);let done=false;
-  const fail=()=>{if(done)return;done=true;p.destroy();res(false);};
-  p.on('open',()=>{if(done)return;done=true;rig.peer=p;rig.corner=c;res(true);});
-  p.on('error',e=>{if(!done)fail();else if(e.type==='peer-unavailable')rigStatus('Corner 1 not found. Tap Leave, then Join.');else rigStatus('Link error: '+e.type);});
-  setTimeout(fail,8000);});}
+async function relayBase(){
+  const r=await fetch('relay-url.txt',{cache:'no-store'});if(!r.ok)throw new Error('relay address missing');
+  const host=(await r.text()).trim().replace(/^https?:\/\//,'').replace(/\/$/,'');if(!host)throw new Error('relay address empty');return host;
+}
 async function joinRig(){
   $('join').disabled=true;rigStatus('Starting camera...');
   try{rig.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});$('cam').srcObject=rig.stream;await $('cam').play();}
   catch(e){rigStatus('Camera blocked: '+e.message);$('join').disabled=false;return;}
-  rigStatus('Finding a free corner...');
-  for(let c=1;c<=4;c++){if(await tryClaim(c))break;}
-  if(!rig.corner){rigStatus('All four corners are taken.');stopCam();$('join').disabled=false;return;}
-  rig.roster=new Set([rig.corner]);
-  if(rig.corner===1){
-    rig.peer.on('connection',conn=>{
-      conn.on('data',d=>hubData(conn,d));
-      conn.on('close',()=>{if(conn.corner){rig.conns.delete(conn.corner);rig.roster.delete(conn.corner);broadcast({t:'roster',r:[...rig.roster]});renderFrame();}});
-    });
-  }else{
-    const conn=rig.peer.connect(RIG+'1',{reliable:true});rig.hubConn=conn;
-    conn.on('open',()=>{conn.send({t:'hello',corner:rig.corner});syncClock();});
-    conn.on('data',clientData);
-    conn.on('close',()=>{rig.roster=new Set([rig.corner]);renderFrame();rigStatus('Corner 1 left. Tap Leave, then Join.');});
-  }
-  renderFrame();
+  rigStatus('Connecting to relay...');
+  try{rig.base=await relayBase();}catch(e){rigStatus('Relay not set up: '+e.message);stopCam();$('join').disabled=false;return;}
+  const ws=new WebSocket('wss://'+rig.base);ws.binaryType='arraybuffer';rig.ws=ws;
+  ws.onopen=()=>syncClock();
+  ws.onmessage=e=>{if(typeof e.data==='string')onMsg(JSON.parse(e.data));};
+  ws.onclose=()=>{if(rig.ws===ws){rig.ws=null;rig.corner=0;rig.roster=new Set();renderFrame();$('join').disabled=false;rigStatus('Disconnected. Tap Join again.');}};
+  ws.onerror=()=>rigStatus('Relay connection failed.');
 }
-function stopCam(){if(rig.stream)rig.stream.getTracks().forEach(t=>t.stop());rig.stream=null;$('cam').srcObject=null;}
-function leaveRig(){if(rig.peer)rig.peer.destroy();stopCam();Object.assign(rig,{peer:null,corner:0,hubConn:null,conns:new Map(),roster:new Set(),shot:new Set(),collect:null,best:1e9,offset:0});renderFrame();$('join').disabled=false;rigStatus('Not joined.');}
-function broadcast(m){for(const c of rig.conns.values())if(c.open)c.send(m);}
-function hubData(conn,d){
-  if(d.t==='hello'){conn.corner=d.corner;rig.conns.set(d.corner,conn);rig.roster.add(d.corner);broadcast({t:'roster',r:[...rig.roster]});renderFrame();}
-  else if(d.t==='ping')conn.send({t:'pong',id:d.id,h:Date.now()});
-  else if(d.t==='arm')startShot();
-  else if(d.t==='frame')gotFrame(d.corner,d.data);
+function onMsg(m){
+  if(m.t==='welcome'){rig.corner=m.corner;rig.roster.add(m.corner);renderFrame();}
+  else if(m.t==='full'){rigStatus('All four corners are taken.');}
+  else if(m.t==='roster'){rig.roster=new Set(m.r);renderFrame();}
+  else if(m.t==='pong'){const s=rig.pings.get(m.id);if(s==null)return;const now=Date.now(),rtt=now-s;if(rtt<rig.best){rig.best=rtt;rig.offset=m.h+rtt/2-now;}}
+  else if(m.t==='shoot'){rig.shotId=m.id;rig.shot=new Set();renderFrame();syncClock();scheduleShot(m.at-rig.offset);}
+  else if(m.t==='shot'){rig.shot=new Set(m.s);renderFrame();rigStatus(m.s.length+' of '+rig.roster.size+' photos in.');}
+  else if(m.t==='ready')loadShot(m.id,m.corners);
 }
-function clientData(d){
-  if(d.t==='roster'){rig.roster=new Set(d.r);renderFrame();}
-  else if(d.t==='pong'){const s=rig.pings.get(d.id);if(s==null)return;const now=Date.now(),rtt=now-s;if(rtt<rig.best){rig.best=rtt;rig.offset=d.h+rtt/2-now;}}
-  else if(d.t==='shoot'){rig.shot=new Set();renderFrame();scheduleShot(d.at-rig.offset);}
-  else if(d.t==='shot'){rig.shot=new Set(d.s);renderFrame();}
-  else if(d.t==='msg')rigStatus(d.m);
-}
-function syncClock(){rig.best=1e9;for(let k=0;k<8;k++)setTimeout(()=>{if(rig.hubConn&&rig.hubConn.open){const id=Math.random();rig.pings.set(id,Date.now());rig.hubConn.send({t:'ping',id});}},k*150);}
+function syncClock(){rig.best=1e9;for(let k=0;k<6;k++)setTimeout(()=>{if(rig.ws&&rig.ws.readyState===1){const id=Math.random();rig.pings.set(id,Date.now());rig.ws.send(JSON.stringify({t:'ping',id}));}},k*120);}
 function scheduleShot(localAt){
   clearInterval(rig.cdTimer);
   rig.cdTimer=setInterval(()=>{const left=localAt-Date.now();$('count').textContent=left>0?String(Math.ceil(left/1000)):'';if(left<=0)clearInterval(rig.cdTimer);},100);
   setTimeout(snap,Math.max(0,localAt-Date.now()));
 }
 async function snap(){
-  const v=$('cam');if(!v.videoWidth){rigStatus('Camera not ready.');return;}
+  const v=$('cam');$('count').textContent='';if(!v.videoWidth){rigStatus('Camera not ready.');return;}
   const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
-  $('count').textContent='';
-  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));const buf=await blob.arrayBuffer();
-  if(rig.corner===1)gotFrame(1,buf);else{rig.hubConn.send({t:'frame',corner:rig.corner,data:buf});rigStatus('Photo sent to corner 1.');}
+  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
+  if(rig.ws&&rig.ws.readyState===1){rig.ws.send(await blob.arrayBuffer());rigStatus('Photo sent.');}
 }
-function startShot(){
-  if(rig.collect)return;
-  const at=Date.now()+3000;rig.shot=new Set();
-  rig.collect={want:new Set(rig.roster),got:new Map(),timer:setTimeout(finishShot,20000)};
-  broadcast({t:'shoot',at});scheduleShot(at);renderFrame();
-}
-function gotFrame(c,buf){
-  const C=rig.collect;if(!C)return;C.got.set(c,buf);rig.shot.add(c);broadcast({t:'shot',s:[...rig.shot]});renderFrame();
-  rigStatus(C.got.size+' of '+C.want.size+' photos in.');
-  if([...C.want].every(x=>C.got.has(x)))finishShot();
-}
-async function finishShot(){
-  const C=rig.collect;if(!C)return;clearTimeout(C.timer);rig.collect=null;
-  const cs=[...C.got.keys()].sort((a,b)=>a-b);
+async function loadShot(id,cs){
   if(cs.length<2){rigStatus('Only '+cs.length+' photo arrived. Capture again.');return;}
-  const frames=[];
-  for(const c of cs){const f=await createImageBitmap(new Blob([C.got.get(c)],{type:'image/jpeg'}));posOf.set(f,POS[c]);frames.push(f);}
-  state.frames=frames;state.ref=0;state.model=null;$('depthmode').checked=false;renderThumbs();$('process').disabled=false;
-  broadcast({t:'msg',m:'Corner 1 is building the wireframe.'});
-  rigStatus(cs.length+' photos captured. Processing.');
-  await processViews();
+  rigStatus('Downloading '+cs.length+' photos...');
+  try{
+    const frames=[];
+    for(const c of cs){const r=await fetch('https://'+rig.base+'/frame?id='+id+'&c='+c,{cache:'no-store'});if(!r.ok)throw new Error('photo '+c+' missing');const f=await createImageBitmap(await r.blob());posOf.set(f,POS[c]);frames.push(f);}
+    state.frames=frames;state.ref=0;state.model=null;$('depthmode').checked=false;renderThumbs();$('process').disabled=false;
+    rigStatus(cs.length+' photos captured. Building wireframe.');
+    await processViews();
+  }catch(e){rigStatus('Download failed: '+e.message);}
 }
+function stopCam(){if(rig.stream)rig.stream.getTracks().forEach(t=>t.stop());rig.stream=null;$('cam').srcObject=null;}
+function leaveRig(){const ws=rig.ws;rig.ws=null;if(ws)ws.close();stopCam();Object.assign(rig,{corner:0,roster:new Set(),shot:new Set(),best:1e9,offset:0});renderFrame();$('join').disabled=false;rigStatus('Not joined.');}
 $('join').addEventListener('click',joinRig);
 $('leave').addEventListener('click',leaveRig);
-$('shoot').addEventListener('click',()=>{if(rig.corner===1)startShot();else if(rig.hubConn&&rig.hubConn.open)rig.hubConn.send({t:'arm'});});
+$('shoot').addEventListener('click',()=>{if(rig.ws&&rig.ws.readyState===1)rig.ws.send(JSON.stringify({t:'arm'}));});
 
 /* exports */
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
