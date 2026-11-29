@@ -58,7 +58,7 @@ button:disabled{opacity:.5}
 <body>
 <header>
 <h1>Parallax Wire</h1>
-<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 7</p>
+<p>Multi phone parallax photos and 3D captures to refined images and wireframes. Build 8</p>
 </header>
 <main>
 <div class="side">
@@ -90,7 +90,7 @@ button:disabled{opacity:.5}
 <section class="panel">
 <h2>2. Refine and depth</h2>
 <p class="hint">Press Process again after changing these.</p>
-<label>Work size <span class="val" id="work_v"></span></label><input type="range" id="work" min="160" max="480" step="40" value="320">
+<label>Work size <span class="val" id="work_v"></span></label><input type="range" id="work" min="160" max="640" step="40" value="480">
 <label>Sharpen <span class="val" id="sharp_v"></span></label><input type="range" id="sharp" min="0" max="1.5" step="0.1" value="0.6">
 <label>Search range, percent of width <span class="val" id="range_v"></span></label><input type="range" id="range" min="4" max="40" step="1" value="15">
 <label>Match window <span class="val" id="win_v"></span></label><input type="range" id="win" min="2" max="7" step="1" value="3">
@@ -129,6 +129,7 @@ button:disabled{opacity:.5}
 <div class="right">
 <div id="viewer"></div>
 <div id="status">Load images or a model to begin.</div>
+<div id="notes" class="hint"></div>
 <div class="stages" id="stages"></div>
 </div>
 </main>
@@ -525,15 +526,27 @@ async function processViews(){
     }
     for(let k=0;k<+$('smooth').value;k++)relief=bilateral(relief,guide,W,H);
     let lo,hi;
+    if(!$('depthmode').checked){
+      const bgv=[];for(let p=0;p<relief.length;p++)if(!maskW||!maskW[p])bgv.push(relief[p]);
+      const med=percentile(bgv,0.5),mad=percentile(bgv.map(v=>Math.abs(v-med)),0.5),sig=Math.max(1e-6,1.4826*mad),floor=2.5*sig;
+      const ins=[];for(let p=0;p<relief.length;p++)if(!maskW||maskW[p])ins.push(relief[p]-med);
+      const sgn=(percentile(ins,0.98)>=-percentile(ins,0.02))?1:-1;
+      for(let p=0;p<relief.length;p++){let v=sgn*(relief[p]-med)-floor;if(maskW&&!maskW[p])v=0;relief[p]=v>0?v:0;}
+      const pos=[];for(let p=0;p<relief.length;p++)if((!maskW||maskW[p])&&relief[p]>0)pos.push(relief[p]);
+      const top=pos.length>20?percentile(pos,0.98):0;lo=0;hi=Math.max(top,4*sig);
+      const ratio=(top+floor)/sig;
+      notes.push('Height signal '+ratio.toFixed(1)+' times the noise'+(ratio<5?', too weak, object may be too flat for this distance':''));
+    }else{
     if(maskW){const inside=[];for(let p=0;p<relief.length;p++)if(maskW[p])inside.push(relief[p]);
       if(inside.length>20){lo=Math.min(0,percentile(inside,0.02));hi=Math.max(percentile(inside,0.98),lo+1e-6);for(let p=0;p<relief.length;p++)if(!maskW[p])relief[p]=lo;}}
     if(lo===undefined){lo=percentile(relief,0.02);hi=Math.max(percentile(relief,0.98),lo+1e-6);}
+    }
     for(let p=0;p<relief.length;p++)relief[p]=Math.min(1,Math.max(0,(relief[p]-lo)/(hi-lo)));
     if($('flip').checked)for(let p=0;p<relief.length;p++)relief[p]=1-relief[p];
     const texture=new THREE.CanvasTexture(tex);texture.colorSpace=THREE.SRGBColorSpace;
     if(state.result&&state.result.texture)state.result.texture.dispose();
     state.result={relief,hole,mask:maskW,w:W,h:H,color:tex,texture,cdata:tex.getContext('2d').getImageData(0,0,tex.width,tex.height).data,cw:tex.width,ch:tex.height};
-    state.model=null;drawDepth();buildImageMesh();if(notes.length)setStatus($('status').textContent+' '+notes.join('. ')+'.');
+    state.model=null;drawDepth();buildImageMesh();$('notes').textContent=notes.length?notes.join('. ')+'.':'';
   }catch(e){setStatus('Processing stopped: '+e.message);}
   $('process').disabled=state.frames.length<2;
 }
